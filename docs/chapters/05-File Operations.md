@@ -1192,6 +1192,18 @@ json.loads 的输入必须满足 JSON 语法（双引号、逗号、括号等）
 自定义一个 JSON 字符串（包含 battery 字段），loads 成字典后：若 battery < 30 打印“低电量”，否则打印“电量正常”。
 :::
 
+(file-project-three-lab)=
+## 5.3.3 交互实训：无人机任务数据归档实验室
+
+:::{admonition} 从任务归档恢复飞行
+:class: tip
+
+在左侧补全 Python，把任务字典保存为 Pickle 文件或 JSON 文本，再从归档恢复任务数据。每完成一段代码，浏览器就运行到这一段。观察归档内容和右侧无人机的动作，试着切换任务情境，比较同一段代码得到的不同航线。
+
+<p><strong><a href="../_static/labs/archive-flight/index.html">进入无人机任务数据归档实验室 →</a></strong></p>
+
+:::
+
 ---
 
 # 5.4 项目四：无人机“数据采集任务目录管家”——OS 文件与文件夹操作
