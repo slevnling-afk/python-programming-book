@@ -17,6 +17,7 @@ count=0
 with sync_playwright() as p:
  browser=p.chromium.launch(channel='msedge',headless=True)
  page=browser.new_page();network=[];page.on('request',lambda request:network.append(request.url))
+ page.add_init_script('''window.__workerCount=0; const NativeWorker=window.Worker; window.Worker=class extends NativeWorker { constructor(...args){super(...args); window.__workerCount++;} };''')
  page.on('console',lambda message:print('BROWSER ERROR',message.text,flush=True) if message.type=='error' else None)
  page.goto(URL);page.wait_for_load_state('networkidle')
  def run(code,files=None,install=None):
@@ -27,6 +28,15 @@ with sync_playwright() as p:
  def ok(r):assert r['ok'],r
  def command(r):return [e for e in r['events'] if e['type']=='command']
  def failure(r,kind):assert not r['ok'] and r['errorType']==kind,r
+ # Consecutive successful runs share one interpreter, while user state remains isolated.
+ before=page.evaluate('window.__workerCount')
+ r=run("secret_marker=42\nimport state_module\nstate_module.VALUE=99\nopen('leftover.txt','w').write('old')\nprint('FIRST_ONLY')",{'state_module.py':'VALUE=1'})
+ ok(r); after_first=page.evaluate('window.__workerCount')
+ r=run("import os, state_module\nprint('marker', 'secret_marker' in globals())\nprint('module',state_module.VALUE)\nprint('file',os.path.exists('leftover.txt'))",{'state_module.py':'VALUE=2'})
+ ok(r); assert_eq(page.evaluate('window.__workerCount'),after_first)
+ assert_true(after_first in (before,before+1))
+ assert_true('marker False' in r['output'] and 'module 2' in r['output'] and 'file False' in r['output'] and 'FIRST_ONLY' not in r['output'])
+ count+=1;print('PASS persistent worker and global/module/file/output isolation',flush=True)
  check('real math module object, actual cache and no bootstrap module leakage','import math\nimport math\nheight=math.sqrt(25)*4\naction="altitude"\n# @event command',lambda r:(ok(r),assert_eq(command(r)[0]['scope']['height'],20),assert_eq(command(r)[0]['scope']['math'],{'__kind__':'module','name':'math'}),assert_eq([e['cached'] for e in r['imports']],[False,True]),assert_eq([m['name'] for m in r['modules']],['math'])))
  check('real random alias and seeded standard library output','import random as rd\nrd.seed(7)\nx=rd.randint(3,9)\n# @event scope',lambda r:(ok(r),assert_true(3<=r['events'][-1]['scope']['x']<=9),assert_eq(r['events'][-1]['scope']['rd']['name'],'random')))
  check('from import exposes member but not module name','from math import sqrt\nheight=sqrt(25)\ntry:\n    print(math)\nexcept NameError:\n    print("NAME_NOT_BOUND")\naction="altitude"\n# @event command',lambda r:(ok(r),assert_eq(command(r)[0]['scope']['height'],5),assert_true('NAME_NOT_BOUND' in r['output']),assert_true('math' not in command(r)[0]['scope'])))

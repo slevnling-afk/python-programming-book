@@ -18,6 +18,7 @@ let current = 0;
 let entries = {};
 let focused;
 let revision = 0;
+let executing = false;
 let timer;
 let commands = [];
 let previousPlan = [];
@@ -69,6 +70,7 @@ function updateFlight(state) {
 const scene = new DroneScene(ui.aircraft, { onUpdate: updateFlight });
 
 function resetRun(keepPosition = false) {
+  executing = false;
   revision++;
   clearTimeout(timer);
   cancelPython();
@@ -225,6 +227,7 @@ function showPlan(plan, fallback, from) {
 }
 
 async function execute(requestedKey) {
+  if (executing) return;
   resetRun(Boolean(requestedKey));
   const run = revision;
   const values = fills[current];
@@ -263,6 +266,7 @@ async function execute(requestedKey) {
     + "flight, timeline, observed, failed = _student()\n# @event result";
 
   status("运行 Python", partial ? "正在运行本空和之前的完整语句。" : "正在计算时间轴和飞行指令。");
+  executing = true;
   const result = await runPython(source, {
     entry: "uav_time_log.py",
     onStatus: event => {
@@ -272,6 +276,7 @@ async function execute(requestedKey) {
     },
   });
   if (run !== revision) return;
+  executing = false;
   stdout = result.output || "";
   showOutput();
   if (!result.ok) {

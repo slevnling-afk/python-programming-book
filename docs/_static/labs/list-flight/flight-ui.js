@@ -15,6 +15,7 @@ export function startFlightLab({ lessons, compileAttempt, scenarioSetup, tokenRu
   let variant = 0;
   let focused;
   let revision = 0;
+  let executing = false;
   let timer;
   let commands = [];
   let previousPlan = [];
@@ -65,6 +66,7 @@ export function startFlightLab({ lessons, compileAttempt, scenarioSetup, tokenRu
   const scene = new DroneScene(ui.aircraft, { onUpdate: updateFlight });
 
   function stopRun(keepPosition = true, clearOutput = false) {
+    executing = false;
     revision++;
     clearTimeout(timer);
     cancelPython();
@@ -212,6 +214,7 @@ export function startFlightLab({ lessons, compileAttempt, scenarioSetup, tokenRu
   }
 
   async function execute(requested) {
+    if (executing) return;
     stopRun();
     const run = revision;
     const limit = requested === undefined ? slots.length : requested + 1;
@@ -236,6 +239,7 @@ export function startFlightLab({ lessons, compileAttempt, scenarioSetup, tokenRu
     flightEvidence(ui, last, lesson().steps[last.key].title, "", "正在运行本空及前面的完整语句。", "working");
     status("运行 Python", "正在核对代码结果和飞行指令。");
     const { source, lineMap } = compileAttempt(scenarioSetup(lesson(), variant), lesson().steps, replacements);
+    executing = true;
     const result = await runPython(source, {
       entry: filename,
       onStatus: event => {
@@ -245,6 +249,7 @@ export function startFlightLab({ lessons, compileAttempt, scenarioSetup, tokenRu
       },
     });
     if (run !== revision) return;
+    executing = false;
     if (!result.ok) {
       const expectedExceptionStep = lesson().steps[last.key].kind === "exception" && result.errorType === "TypeError";
       const line = expectedExceptionStep ? last.line : lineMap.get(result.line);

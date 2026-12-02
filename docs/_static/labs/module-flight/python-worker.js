@@ -1,7 +1,7 @@
 /* Pinned real CPython, entirely served by this repository. No fabricated libs. */
 const ROOT = '/home/pyodide/flight_project';
-let messages = 0, outputLength = 0;
-const post = data => { if (++messages > 2500) throw new Error('执行记录过多，请缩短循环。'); self.postMessage(data); };
+let messages = 0, outputLength = 0, requestId = null, pyodidePromise = null;
+const post = data => { if (++messages > 2500) throw new Error('执行记录过多，请缩短循环。'); self.postMessage({...data, id:requestId}); };
 function output(text) {
   if (outputLength > 30000) return;
   const bounded = String(text).slice(0,30000-outputLength); outputLength += bounded.length;
@@ -94,16 +94,62 @@ def _trace(frame,event,arg):
     return _trace
 `;
 
-self.onmessage = async ({data}) => {
-  let pyodide;
-  try {
-    status('loading','正在加载本页内置 Python 环境；首次约 14 MB，后续可由浏览器缓存。');
+// Synchronous Python requires terminating the worker to cancel a running job.
+async function initialize() {
+  if (!pyodidePromise) pyodidePromise = (async () => {
     importScripts('./asset-loader.js');
     await installFlightAssetLoader();
     importScripts('./vendor/pyodide/pyodide.js');
-    pyodide = await loadPyodide({indexURL:new URL('./vendor/pyodide/',self.location.href).href,stdout:text=>output(text+'\n'),stderr:text=>output(text+'\n')});
-    pyodide.registerJsModule('flight_bridge',{emit:json=>post({kind:'event',event:JSON.parse(json)})});
-    pyodide.runPython('from flight_bridge import emit as _flight_emit');
+    const py = await loadPyodide({indexURL:new URL('./vendor/pyodide/',self.location.href).href,stdout:text=>output(text+'\n'),stderr:text=>output(text+'\n')});
+    py.registerJsModule('flight_bridge',{emit:json=>post({kind:'event',event:JSON.parse(json)})});
+    py.runPython(String.raw`import sys, builtins, os, shutil
+from flight_bridge import emit as _flight_emit
+_flight_modules = dict(sys.modules)
+# Restore attributes of common preloaded standard-library modules between runs.
+_flight_module_attrs = {name: dict(vars(module)) for name, module in _flight_modules.items()
+    if name in ('json', 'os', 'time', 'inspect', 'traceback', 'shutil', 're', 'collections', 'types')}
+_flight_builtins = dict(vars(builtins))
+_flight_path = list(sys.path)
+_flight_argv = list(sys.argv)
+_flight_stdio = (sys.stdin, sys.stdout, sys.stderr)
+_flight_environ = dict(os.environ)
+def _flight_reset():
+    sys.settrace(None)
+    builtin_dict = vars(builtins)
+    builtin_dict.clear(); builtin_dict.update(_flight_builtins)
+    for name, attrs in _flight_module_attrs.items():
+        module = _flight_modules[name]
+        module.__dict__.clear(); module.__dict__.update(attrs)
+    sys.path = list(_flight_path)
+    sys.argv = list(_flight_argv)
+    sys.stdin, sys.stdout, sys.stderr = _flight_stdio
+    os.environ.clear(); os.environ.update(_flight_environ)
+    sys.modules.clear(); sys.modules.update(_flight_modules)
+    for name in list(sys.modules):
+        if name.split('.')[0] in ('math', 'random', 'geopy', 'geographiclib'):
+            sys.modules.pop(name, None)
+    os.chdir('/home/pyodide')
+    shutil.rmtree('/home/pyodide/flight_project', ignore_errors=True)
+    shutil.rmtree('/tmp', ignore_errors=True)
+    os.makedirs('/tmp', exist_ok=True)
+`);
+    return py;
+  })().catch(error => { pyodidePromise = null; throw error; });
+  return pyodidePromise;
+}
+self.onmessage = async ({data}) => {
+  if (data.kind === 'init') {
+    requestId = data.id; messages = 0; outputLength = 0;
+    try { await initialize(); self.postMessage({kind:'ready',id:data.id}); }
+    catch (error) { self.postMessage({kind:'initError',id:data.id,error:String(error?.message||error)}); }
+    return;
+  }
+  requestId = data.id; messages = 0; outputLength = 0;
+  let pyodide, resetWorker = false;
+  try {
+    status('loading','正在准备本页 Python 环境；首次约 14 MB，后续运行将复用。');
+    pyodide = await initialize();
+    pyodide.runPython('_flight_reset()');
     let files = Array.isArray(data.files) ? Object.fromEntries(data.files.map(file=>[file.path,file.code])) : {...(data.files||{})};
     const entry = data.entry || 'main.py';
     if (!validPath(entry) || !entry.endsWith('.py')) throw new Error('主程序路径必须是工程内的 .py 文件。');
@@ -130,6 +176,8 @@ else: raise ValueError('安装命令应为 python -m pip install geopy 或 pip i
 if _specs not in (['geopy'],['geopy==2.4.1']): raise ValueError('本页离线环境提供 geopy==2.4.1；请填写 geopy 或 geopy==2.4.1。')
 `);
       } catch (error) { post({kind:'done',result:{ok:false,errorType:'CommandError',error:'安装命令未通过解析：'+error.message,modules:[]}});return; }
+      // Installed packages affect the filesystem; recycle after this operation.
+      resetWorker = true;
       status('installing','正在把真实 geopy wheel 安装到本页 Python 环境。');
       post({kind:'event',event:{type:'install',name:'geopy',stage:'start',command:String(data.installCommand),file:'terminal',line:1}});
       await pyodide.loadPackage(['packaging','micropip','ssl']);
@@ -171,8 +219,9 @@ _answer = _failure or {'ok':True,'error':None,'errorType':None}
 _answer.update(modules=_modules,imports=_imports)
 _json.dumps(_answer,ensure_ascii=False)
 `);
-    post({kind:'done',result:JSON.parse(resultText)});
+    pyodide.runPython('_flight_reset()');
+    post({kind:'done',result:JSON.parse(resultText),resetWorker});
   } catch (error) {
-    post({kind:'done',result:{ok:false,errorType:'RuntimeError',error:'Python 环境错误：'+String(error?.message||error),modules:[]}});
+    post({kind:'done',resetWorker:true,result:{ok:false,errorType:'RuntimeError',error:'Python 环境错误：'+String(error?.message||error),modules:[]}});
   }
 };

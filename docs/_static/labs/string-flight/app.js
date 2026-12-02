@@ -27,6 +27,7 @@ const completed = new Set(saved.completed || []);
 let lessonIndex = 0;
 let scenarioIndex = 0;
 let revision = 0;
+let executing = false;
 let pending;
 let currentPlan = [];
 let flightOrigin;
@@ -150,6 +151,7 @@ function setStatus(mode, note, kind = "") {
 }
 
 function invalidate(keepPosition = false) {
+  executing = false;
   revision++;
   clearTimeout(pending);
   cancelPython();
@@ -291,6 +293,7 @@ function showError(title, message, line) {
 }
 
 async function execute(requestedKey) {
+  if (executing) return;
   invalidate(Boolean(requestedKey));
   const run = revision;
   const lesson = currentLesson();
@@ -332,6 +335,7 @@ async function execute(requestedKey) {
   const mode = partial ? "中间结果" : "完整运行";
   const context = partial ? "正在运行第一个空缺语句之前的代码。" : "正在运行你的完整代码。";
   setStatus(mode + " · 准备中", context);
+  executing = true;
   const result = await runPython(source + "\n# @event result", {
     entry: "uav_log_parser.py",
     onStatus: status => {
@@ -340,6 +344,7 @@ async function execute(requestedKey) {
     },
   });
   if (run !== revision) return;
+  executing = false;
   if (!result.ok) {
     showError("Python 报错", result.error, result.line);
     return;

@@ -21,6 +21,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Test shared Python worker lifecycle
+        run: node tests/module-flight-worker.cjs
+
       - name: Setup Python
         uses: actions/setup-python@v5
         with:

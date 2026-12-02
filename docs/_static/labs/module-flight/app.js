@@ -10,6 +10,7 @@ const KEY='module-flight-project-four-v1';
 let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}');}catch{}
 let progress=saved.progress&&typeof saved.progress==='object'?saved.progress:{};
 let index=Math.max(0,lessons.findIndex(l=>l.id===saved.current));
+let executing=false;
 let scenarioId,focusId,revision=0,autoTimer,toastTimer,lastRun=null,paused=false,activeIndex=-1,scratch=null,traceEvents=[],traceIndex=-1,following=true,routePlan=null,miniTrail=[],activeFile=null,importEvents=[],inspectedFile=null;
 const titles={move:'坐标飞行',altitude:'定高升降',spin:'原地自旋',figure8:'8 字飞行',route:'航点巡航',configure:'飞行配置',orbit:'环绕飞行',return:'返航降落',hold:'悬停等待'};
 const mapCanvas=$('routeMap'),mapContext=mapCanvas.getContext('2d');
@@ -80,7 +81,7 @@ function resetView(){
  $('replayBtn').disabled=true;$('pauseBtn').disabled=true;$('pauseBtn').textContent='暂停';$('actionProgress').textContent='等待下发指令';$('flightProgress').style.width='0%';
  document.querySelectorAll('.active-line,.error-line').forEach(n=>n.classList.remove('active-line','error-line'));
 }
-function invalidate(){revision++;cancelPython();clearTimeout(autoTimer);lastRun=null;paused=false;resetView();$('runBtn').disabled=false;}
+function invalidate(){executing=false;revision++;cancelPython();clearTimeout(autoTimer);lastRun=null;paused=false;resetView();$('runBtn').disabled=false;}
 function load(n){
  scratch=null;index=n;activeFile=entry();record();$('scratchNotice').hidden=true;scenarioId=current().defaultScenario||current().scenarios[0].id;focusId=null;invalidate();$('hintBox').hidden=true;$('dataBox').hidden=true;$('dataBtn').setAttribute('aria-expanded','false');
  $('lessonKicker').textContent=current().kicker;$('lessonNumber').textContent=`MISSION ${String(n+1).padStart(2,'0')}`;$('lessonTitle').textContent=current().title;$('lessonDescription').textContent=current().description;$('objectiveText').textContent=current().objective;$('conceptText').textContent=current().concept;
@@ -177,12 +178,16 @@ function inspectEvent(n){
 }
 function selectTrace(n){following=false;$('followBtn').classList.remove('active');scene.setPaused(true);paused=true;$('pauseBtn').textContent='继续';badge('查看执行快照');inspectEvent(Math.max(0,Math.min(traceEvents.length-1,n)));}
 async function execute(scaffold=false){
+ if(executing)return;
  clearTimeout(autoTimer);const missing=current().blanks.filter(b=>!filled(b));
  if(!scaffold&&missing.length){feedback('error',`还有 ${missing.length} 个空没有填写`,'请补全所有文件和安装命令；也可以先逐空预演。');const id=missing[0].id,file=fileList().find(file=>file.code.includes('{{'+id+'}}'));if(file)openFile(file.path);document.querySelector(`[data-blank="${id}"]`)?.focus();return;}
  const attempt=++revision;scene.reset();activeIndex=-1;resetTrace();lastRun=null;paused=false;$('runBtn').disabled=true;$('pauseBtn').disabled=true;$('replayBtn').disabled=true;$('consoleOutput').textContent='';$('consoleStatus').textContent='RUNNING';$('previewMode').textContent=scratch?'试飞草稿 · 不计通关':missing.length?'逐空预演 · 含参考值':'完整工程';badge('正在运行 Python');
  const job=compose(scaffold);
+ executing=true;
  const result=await runPython(job.code,{files:job.files,entry:job.entry,installCommand:job.installCommand,onStatus:status=>{if(attempt!==revision)return;$('engineStatus').textContent=status.message||status.stage;$('consoleStatus').textContent=String(status.stage||'RUNNING').toUpperCase();},onEvent:event=>{if(attempt!==revision)return;if(event.type==='import'){importEvents.push(event);renderImports();}if(event.type==='install')$('installStatus').textContent=event.message||(event.stage==='complete'?`geopy ${event.version||'2.4.1'} 已安装 · 已可导入并计算距离。`:'正在安装到网页练习环境…');}});
- if(attempt!==revision||result.cancelled)return;
+ if(attempt!==revision)return;
+ executing=false;
+ if(result.cancelled)return;
  $('runBtn').disabled=false;$('consoleOutput').textContent=result.output||'# 本次没有 print 输出。';$('consoleStatus').textContent=result.ok?'PYTHON OK':result.errorType||'ERROR';$('engineStatus').textContent=result.ok?'CPython 执行完成 · 飞行数据来自本次真实模块计算':'执行已停止 · 检查模块路径、名字和错误所在文件';prepareTrace(result.events||[]);
  if(!result.ok){if(traceEvents.length)inspectEvent(traceEvents.length-1);$('consoleOutput').textContent+='\n'+(result.error||'Python 执行失败');feedback('error','工程运行遇到 '+(result.errorType||'错误'),result.error||'检查导入路径、函数名和空格缩进。');badge('检查工程','error');$('sceneCaption').textContent='修正工程后再下发飞行指令。';$('commandQueue').innerHTML='<p class="empty-state">本次运行出错，没有下发飞行指令。</p>';$('queueCount').textContent='0 条指令';if(result.line)markLine(result.line,result.file,true);return;}
  const commands=(result.events||[]).filter(event=>event.type==='command').map(event=>({...event.scope,types:event.types||{},line:event.line,file:event.file,functionName:event.functionName,eventIndex:traceEvents.indexOf(event)}));
