@@ -1623,6 +1623,18 @@ if os.path.exists(src) and (not os.path.exists(dst)):
 创建 uav_data/log.txt 写入三行内容；打印文件大小；把它重命名为 uav_data/log_20251224.txt；再判断新文件是否存在并打印 True/False。
 :::
 
+(file-project-four-lab)=
+## 5.4.5 交互实训：无人机任务目录管家实验室
+
+:::{admonition} 用目录操作调度无人机
+:class: tip
+
+填写 Python 代码，练习创建、查看、重命名和清理任务文件与文件夹。观察虚拟目录在运行前后的变化，以及无人机如何根据操作结果升降、巡航或返航。
+
+<p><strong><a href="../_static/labs/directory-flight/index.html">进入无人机任务目录管家实验室 →</a></strong></p>
+
+:::
+
 ---
 
 # 5.5 项目五：综合实践项目——无人机“任务数据归档与巡检器”——文件与文件夹综合

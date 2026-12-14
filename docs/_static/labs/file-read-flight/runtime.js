@@ -1,4 +1,4 @@
-const WORKER_URL = new URL('./python-worker.js', import.meta.url);
+const WORKER_URL = new URL('./python-worker.js?v=directory-snapshots', import.meta.url);
 let workerState = null;
 let currentJob = null;
 let nextId = 0;
@@ -6,6 +6,12 @@ let nextId = 0;
 const failure = (errorType, error, extra = {}) => ({
   ok: false, output: '', commands: [], values: {}, fileEvents: [], line: null, errorType, error, ...extra,
 });
+
+function withSnapshots(result, { captureFiles, captureDirectories }) {
+  if (captureFiles && !result.fileSnapshots) result = { ...result, fileSnapshots: {} };
+  if (captureDirectories && !result.directorySnapshot) result = { ...result, directorySnapshot: [], cwd: null };
+  return result;
+}
 
 function notify(callback, stage, message) {
   try { callback?.({ stage, message }); } catch { /* UI observers cannot interrupt Python. */ }
@@ -15,7 +21,7 @@ function finish(job, result) {
   if (currentJob !== job) return;
   currentJob = null;
   clearTimeout(job.timer);
-  job.resolve(job.captureFiles && !result.fileSnapshots ? { ...result, fileSnapshots: {} } : result);
+  job.resolve(withSnapshots(result, job.snapshots));
 }
 
 function dispose(state, result) {
@@ -83,10 +89,12 @@ export function cancelPython() {
   else finish(job, result);
 }
 
-export function runPython(source, watch = [], { files = {}, captureFiles = false, onStatus } = {}) {
+export function runPython(source, watch = [], {
+  files = {}, directories = [], captureFiles = false, captureDirectories = false, onStatus,
+} = {}) {
   cancelPython();
-  const snapshot = captureFiles === true;
-  const rejected = (type, message) => Promise.resolve(failure(type, message, snapshot ? { fileSnapshots: {} } : {}));
+  const snapshots = { captureFiles: captureFiles === true, captureDirectories: captureDirectories === true };
+  const rejected = (type, message) => Promise.resolve(withSnapshots(failure(type, message), snapshots));
   if (typeof Worker !== 'function') {
     return rejected('BrowserError', '当前浏览器不支持 Web Worker，请使用新版 Edge 或 Chrome。');
   }
@@ -100,7 +108,7 @@ export function runPython(source, watch = [], { files = {}, captureFiles = false
     return rejected('WorkerError', '无法启动 Python 环境，请通过教材站点打开实验室。');
   }
   return new Promise(resolve => {
-    const job = { id: ++nextId, state, resolve, captureFiles: snapshot, started: false, timer: null };
+    const job = { id: ++nextId, state, resolve, snapshots, started: false, timer: null };
     currentJob = job;
     if (!state.ready) notify(onStatus, 'loading', '首次加载 Python 需要等待几秒，之后可以连续试飞。');
     void state.readyPromise.then(ready => {
@@ -114,7 +122,7 @@ export function runPython(source, watch = [], { files = {}, captureFiles = false
       notify(onStatus, 'running', '正在运行当前 Python 代码。');
       if (currentJob !== job) return;
       try {
-        state.worker.postMessage({ kind: 'run', id: job.id, source: code, watch: names, files, captureFiles: snapshot });
+        state.worker.postMessage({ kind: 'run', id: job.id, source: code, watch: names, files, directories, ...snapshots });
       } catch {
         dispose(state, failure('WorkerError', '未能发送 Python 代码，请重试。'));
       }

@@ -169,10 +169,12 @@ def _clear_workspace():
     elif _os.path.exists(_ROOT):
         _os.unlink(_ROOT)
 
-def _mount_fixtures(fixture_json):
+def _mount_fixtures(fixture_json, directory_json):
     _clear_workspace()
     _os.makedirs(_ROOT)
     _os.chdir(_ROOT)
+    for directory in _json.loads(directory_json):
+        _os.makedirs(directory, exist_ok=True)
     for name, payload, binary in _json.loads(fixture_json):
         if not name or any(part in ('', '.', '..') for part in name.split('/')):
             raise ValueError('练习文件必须使用工作区内的相对路径。')
@@ -183,24 +185,24 @@ def _mount_fixtures(fixture_json):
         with _OPEN(name, 'wb') as handle:
             handle.write(data)
 
-def _snapshot_files():
-    # Capture only regular workspace files, even if the user created links.
-    # A bounded walk and small prefixes keep the snapshot cheap.
-    snapshots = {}
+def _snapshot_workspace(capture_files, capture_directories):
+    # Limit the walk and contents. Ignore symlinks when inspecting the workspace.
+    files = {}
+    folders = []
     try:
         if not _stat.S_ISDIR(_os.lstat(_ROOT).st_mode):
-            return snapshots
+            return files, folders
     except OSError:
-        return snapshots
+        return files, folders
 
     directories = [_ROOT]
     visited = 0
-    while directories and visited < 256 and len(snapshots) < 24:
+    while directories and visited < 256 and (capture_directories or len(files) < 24):
         try:
             with _os.scandir(directories.pop()) as children:
                 for child in children:
                     visited += 1
-                    if visited > 256 or len(snapshots) >= 24:
+                    if visited > 256 or (not capture_directories and len(files) >= 24):
                         break
                     relative = child.path[len(_ROOT) + 1:]
                     if len(relative) > 160:
@@ -209,10 +211,12 @@ def _snapshot_files():
                         state = child.stat(follow_symlinks=False)
                         if _stat.S_ISDIR(state.st_mode):
                             directories.append(child.path)
-                        elif _stat.S_ISREG(state.st_mode):
+                            if capture_directories:
+                                folders.append(relative)
+                        elif capture_files and len(files) < 24 and _stat.S_ISREG(state.st_mode):
                             with _OPEN(child.path, 'rb') as handle:
                                 raw = handle.read(256)
-                            snapshots[relative] = {
+                            files[relative] = {
                                 'bytes': list(raw), 'size': state.st_size,
                                 'truncated': state.st_size > len(raw),
                             }
@@ -220,7 +224,18 @@ def _snapshot_files():
                         continue
         except OSError:
             continue
-    return snapshots
+    return files, sorted(folders)
+
+def _workspace_cwd():
+    try:
+        path = _os.getcwd()
+    except OSError:
+        return None
+    if path == _ROOT:
+        return '.'
+    if path.startswith(_ROOT + '/'):
+        return path[len(_ROOT) + 1:]
+    return None
 
 def _caller_line():
     frame = _sys._getframe(1)
@@ -323,7 +338,7 @@ class _TrackedFile:
     def __next__(self):
         return self._do('iterate')
 
-def _run(source, names_json, fixture_json, capture_files=False):
+def _run(source, names_json, fixture_json, capture_files, directory_json, capture_directories):
     file_events = []
     handles = []
 
@@ -341,6 +356,8 @@ def _run(source, names_json, fixture_json, capture_files=False):
             resolved = _os.path.realpath(name)
             if not resolved.startswith(_ROOT + '/') or kwargs.get('opener') is not None:
                 raise PermissionError('请在虚拟飞行工作区 /flight-lab 中打开练习文件。')
+            if capture_directories:
+                name = resolved[len(_ROOT) + 1:]
             handle = _OPEN(file, mode, *args, **kwargs)
         except Exception as error:
             emit('open', name, str(mode), error=type(error).__name__)
@@ -369,7 +386,7 @@ def _run(source, names_json, fixture_json, capture_files=False):
     result = {'ok': False, 'commands': [], 'values': {}, 'fileEvents': file_events,
               'error': None, 'errorType': None, 'line': None}
     try:
-        _mount_fixtures(fixture_json)
+        _mount_fixtures(fixture_json, directory_json)
         with _redirect_stdout(output), _redirect_stderr(output):
             try:
                 _sys.settrace(trace)
@@ -400,8 +417,13 @@ def _run(source, names_json, fixture_json, capture_files=False):
                 except OSError:
                     pass
         try:
-            if capture_files:
-                result['fileSnapshots'] = _snapshot_files()
+            if capture_files or capture_directories:
+                files, folders = _snapshot_workspace(capture_files, capture_directories)
+                if capture_files:
+                    result['fileSnapshots'] = files
+                if capture_directories:
+                    result['directorySnapshot'] = folders
+                    result['cwd'] = _workspace_cwd()
         finally:
             _clear_workspace()
     result['output'] = output.text()
@@ -423,33 +445,55 @@ self.onmessage = async ({ data }) => {
   }
   if (data.kind !== 'run') return;
   const captureFiles = data.captureFiles === true;
+  const captureDirectories = data.captureDirectories === true;
+  const emptySnapshots = {
+    ...(captureFiles ? { fileSnapshots: {} } : {}),
+    ...(captureDirectories ? { directorySnapshot: [], cwd: null } : {}),
+  };
   let result;
   try {
     const run = await boot;
     let files;
+    let directories;
     try {
       files = serializeFiles(data.files || {});
+      directories = serializeDirectories(data.directories ?? []);
     } catch (error) {
       self.postMessage({
         kind: 'result', id: data.id, result: {
           ok: false, output: '', commands: [], values: {}, fileEvents: [], line: null,
           errorType: 'ValueError', error: error.message,
-          ...(captureFiles ? { fileSnapshots: {} } : {}),
+          ...emptySnapshots,
         },
       });
       return;
     }
-    const json = run(String(data.source), JSON.stringify(data.watch), files, captureFiles);
+    const json = run(String(data.source), JSON.stringify(data.watch), files, captureFiles, directories, captureDirectories);
     result = JSON.parse(json);
   } catch (error) {
     result = {
       ok: false, output: '', commands: [], values: {}, fileEvents: [], line: null,
       errorType: 'RuntimeError', error: 'Python 运行环境发生错误。' + String(error?.message || error).slice(0, 500),
-      ...(captureFiles ? { fileSnapshots: {} } : {}),
+      ...emptySnapshots,
     };
   }
   self.postMessage({ kind: 'result', id: data.id, result });
 };
+
+function validFixturePath(name) {
+  return typeof name === 'string' && name.length <= 160 && !/[\\:\0]/.test(name) &&
+    name.split('/').every(part => part && part !== '.' && part !== '..');
+}
+
+function serializeDirectories(directories) {
+  if (!Array.isArray(directories) || directories.length > 32) {
+    throw new TypeError('单次运行最多可载入 32 个练习文件夹。');
+  }
+  for (const path of directories) {
+    if (!validFixturePath(path)) throw new TypeError('练习文件夹应使用工作区内的相对路径。');
+  }
+  return JSON.stringify(directories);
+}
 
 function serializeFiles(files) {
   if (typeof files !== 'object' || Array.isArray(files)) throw new TypeError('练习文件应由路径和内容组成。');
@@ -457,7 +501,7 @@ function serializeFiles(files) {
   if (entries.length > 32) throw new RangeError('单次运行最多可载入 32 个练习文件。');
   let bytes = 0;
   return JSON.stringify(entries.map(([name, contents]) => {
-    if (name.length > 160 || /[\\:\0]/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..')) {
+    if (!validFixturePath(name)) {
       throw new TypeError('练习文件应使用工作区内的相对路径。');
     }
     const binary = ArrayBuffer.isView(contents) && Object.prototype.toString.call(contents) === '[object Uint8Array]';
