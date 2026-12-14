@@ -1,4 +1,4 @@
-const WORKER_URL = new URL('./python-worker.js?v=directory-snapshots-v2', import.meta.url);
+const WORKER_URL = new URL('./python-worker.js?v=directory-snapshots-v3', import.meta.url);
 let workerState = null;
 let currentJob = null;
 let nextId = 0;
@@ -58,7 +58,7 @@ function getWorker() {
     dispose(state, failure('WorkerError', 'Python 环境启动失败。请通过教材站点打开实验室后重试。'));
   };
   worker.onmessageerror = () => dispose(state, failure('WorkerError', '无法读取 Python 的运行结果，请重试。'));
-  state.timer = setTimeout(() => dispose(state, failure('TimeLimitError', 'Python 环境加载超时，请检查网络后重试。')), 75000);
+  state.timer = setTimeout(() => dispose(state, failure('TimeLimitError', 'Python 环境加载超时，请检查网络后重试。')), 120000);
   try {
     worker.postMessage({ kind: 'warm' });
   } catch (error) {

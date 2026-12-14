@@ -1,5 +1,7 @@
 /* Share the book's pinned Pyodide assets with the Module Assembly lab. */
 const vendor = new URL('../module-flight/vendor/', self.location.href);
+const publicVendor = 'https://slevnling-afk.github.io/python-programming-book/_static/labs/module-flight/vendor/';
+const repositoryVendor = 'https://raw.githubusercontent.com/slevnling-afk/python-programming-book/e7ade4c81f84ae9c295bcb50060cb05b6fb3656e/docs/_static/labs/module-flight/vendor/';
 let boot;
 
 async function digest(bytes) {
@@ -10,7 +12,10 @@ async function digest(bytes) {
 async function fetchAssetBody(fetchAsset, path, read) {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const response = await fetchAsset(new URL(path, vendor), {
+      const fallback = vendor.href === publicVendor && attempt === 1;
+      const url = new URL(path, fallback ? repositoryVendor : vendor);
+      if (attempt === 2) url.searchParams.set('retry', '1');
+      const response = await fetchAsset(url, {
         signal: AbortSignal.timeout(16000),
         cache: attempt ? 'reload' : 'default',
       });
@@ -57,12 +62,12 @@ async function assembleAsset(fetchAsset, asset) {
 async function loadRuntime() {
   const fetchAsset = self.fetch.bind(self);
   const { assets } = await fetchAssetBody(fetchAsset, 'ASSET_PARTS.json', response => response.json());
-  const restored = new Map();
-  for (const asset of assets) {
+  const recovered = await Promise.all(assets.map(async asset => {
     const url = new URL(asset.path, vendor).href;
     const bytes = await assembleAsset(fetchAsset, asset);
-    restored.set(url, { bytes, mime: asset.mime });
-  }
+    return [url, { bytes, mime: asset.mime }];
+  }));
+  const restored = new Map(recovered);
   self.fetch = (input, options) => {
     const url = new URL(typeof input === 'string' || input instanceof URL ? input : input.url, self.location.href);
     const asset = restored.get(url.href);
