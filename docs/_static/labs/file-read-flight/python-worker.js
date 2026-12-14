@@ -448,7 +448,7 @@ self.onmessage = async ({ data }) => {
   const captureDirectories = data.captureDirectories === true;
   const emptySnapshots = {
     ...(captureFiles ? { fileSnapshots: {} } : {}),
-    ...(captureDirectories ? { directorySnapshot: [], cwd: null } : {}),
+    ...(captureDirectories ? { directorySnapshot: null, cwd: null } : {}),
   };
   let result;
   try {

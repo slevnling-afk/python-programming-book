@@ -126,7 +126,7 @@ async function verifyWorkspace(run) {
   for (const invalid of ['bad', ['/'], ['/tmp'], ['.'], ['..'], ['ok/../bad'], ['x//y'], ['x\\y'], [9], Array(33).fill('folder')]) {
     const rejection = await run('pass', [], { directories: invalid });
     assert.equal(rejection.errorType, 'ValueError');
-    assert.deepEqual(rejection.directorySnapshot, []);
+    assert.equal(rejection.directorySnapshot, null);
     assert.equal(rejection.cwd, null);
   }
 }

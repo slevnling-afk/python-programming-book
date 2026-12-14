@@ -1,6 +1,6 @@
 import { FlightView } from './flight-view.js';
 import { lessons } from './lessons.js';
-import { cancelPython, prewarmPython, runPython } from '../file-read-flight/runtime.js?v=directory-snapshots';
+import { cancelPython, prewarmPython, runPython } from '../file-read-flight/runtime.js?v=directory-snapshots-v2';
 
 const $ = id => document.getElementById(id);
 const storageKey = 'uav-directory-flight-v1';

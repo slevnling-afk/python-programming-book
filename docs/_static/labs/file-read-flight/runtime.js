@@ -1,4 +1,4 @@
-const WORKER_URL = new URL('./python-worker.js?v=directory-snapshots', import.meta.url);
+const WORKER_URL = new URL('./python-worker.js?v=directory-snapshots-v2', import.meta.url);
 let workerState = null;
 let currentJob = null;
 let nextId = 0;
@@ -9,7 +9,9 @@ const failure = (errorType, error, extra = {}) => ({
 
 function withSnapshots(result, { captureFiles, captureDirectories }) {
   if (captureFiles && !result.fileSnapshots) result = { ...result, fileSnapshots: {} };
-  if (captureDirectories && !result.directorySnapshot) result = { ...result, directorySnapshot: [], cwd: null };
+  if (captureDirectories && !Object.hasOwn(result, 'directorySnapshot')) {
+    result = { ...result, directorySnapshot: null, cwd: null };
+  }
   return result;
 }
 
